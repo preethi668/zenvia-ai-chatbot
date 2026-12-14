@@ -179,7 +179,7 @@ header label{font-size:13px;color:var(--mute);display:flex;gap:6px;align-items:c
   <label for="base">Base URL</label>
   <input id="base" autocomplete="off" spellcheck="false">
   <small id="endpoint" style="display:block;margin-top:6px;color:var(--mute);word-break:break-all"></small>
-  <p style="font-size:12px;color:var(--mute)">Each provider keeps its own key, model and URL. Leave the API key blank to use the site’s built-in key, if the owner enabled one. Keys are saved only in this browser and sent only to the selected provider. Anyone with access to this browser profile could read them, so use your own device.</p>
+  <p style="font-size:12px;color:var(--mute)">Each provider keeps its own key, model and URL. Keys are saved only in this browser and sent only to the selected provider. Anyone with access to this browser profile could read them, so use your own device.</p>
   <div id="testout" style="font-size:13px;min-height:18px;margin-bottom:8px;word-break:break-word"></div>
   <div class="row" style="justify-content:flex-end;flex-wrap:wrap">
     <button class="btn alt" id="forget" type="button">Forget key</button>
@@ -311,6 +311,10 @@ function loadCfg(){
   if(p==='openai'&&o.base)n.profiles[p].base=o.base;}
  return n}
 let cfg=loadCfg();
+/* SECURE KEY MODE: the Gemini key lives only on the server (env var GOOGLE_API_KEY). The browser talks to /api/chat on this
+   site and never holds, sends or stores a key. Any key left in this browser by an older version is erased here. */
+const USE_PROXY=true,PROXY='/api/chat';
+if(USE_PROXY){cfg.active='gemini';Object.values(cfg.profiles).forEach(p=>{p.key=''});try{localStorage.removeItem('cfg')}catch(e){}store.set('cfg2',cfg)}
 const saveCfg=()=>store.set('cfg2',cfg);
 const noReasonModels=store.get('noReason',{});
 /* One-time speed migration: moves the Gemini profile to a Flash-Lite model. API key and Base URL are NOT touched. */
@@ -320,34 +324,21 @@ function cleanModel(p,m){m=(m||'').trim().replace(/^models\//,'');return m||PRES
 function endpointFor(p,base){return p==='anthropic'?'https://api.anthropic.com/v1/messages':cleanBase(base,PRESETS[p].base)+'/chat/completions'}
 function badge(){const p=cfg.active,pr=cfg.profiles[p];$('badge').textContent='· '+PRESETS[p].label+' / '+cleanModel(p,pr.model)+(pr.fallback?' (backup: '+pr.fallback+')':'')}
 
-/* Server key mode: if the site owner set an API key on the server (Netlify env var), visitors need no key of their own. */
-const PROXY='/.netlify/functions/chat',SERVER={ok:false,providers:[],def:''};
-async function probeServer(){
- try{const r=await fetch(PROXY,{cache:'no-store'});if(!r.ok)return;const j=await r.json();
-  if(j&&j.ok&&Array.isArray(j.providers)&&j.providers.length){SERVER.ok=true;SERVER.providers=j.providers;SERVER.def=j.default||j.providers[0];
-   const a=cfg.active;if(!(cfg.profiles[a]&&(cfg.profiles[a].key||'').trim())&&!SERVER.providers.includes(a)){cfg.active=SERVER.providers.includes(SERVER.def)?SERVER.def:SERVER.providers[0]}
-   else if(!(cfg.profiles[a].key||'').trim()&&SERVER.providers.includes(SERVER.def)&&!store.get('cfg2',null)){cfg.active=SERVER.def}
-   badge()}}catch(e){/* no server key available (for example when opened as a plain file) */}
-}
 const TEMP={502:1,503:1,504:1},MAX_RETRIES=3,sleep=ms=>new Promise(r=>setTimeout(r,ms));
 /* One request. With o.onDelta it streams (text appears as it is generated); without it, it waits for the full reply. Returns {text,finish}. */
 async function callAPI(msgs,c,sys,o){
  o=o||{};c=c||{prov:cfg.active,...cfg.profiles[cfg.active]};sys=sys||MODES[mode].s;
- const prov=c.prov,key=(c.key||'').trim(),model=cleanModel(prov,c.model);
- const useProxy=!key&&SERVER.ok&&SERVER.providers.includes(prov);
- if(!key&&!useProxy)throw new Error('No API key is set. Open Settings, choose a provider and paste your API key. (Site owners: add GEMINI_API_KEY, ANTHROPIC_API_KEY or OPENAI_API_KEY in the server settings so visitors need no key.)');
+ const prov=c.prov,key=(c.key||'').trim(),model=cleanModel(prov,c.model),anth=prov==='anthropic'&&!USE_PROXY;
+ if(!key&&!USE_PROXY)throw new Error('The assistant is not configured yet. Please contact the site administrator.');
  if(!PRESETS[prov].ok(model))throw new Error('The assistant is not configured correctly. Please contact the site administrator.');
- const url=useProxy?PROXY:endpointFor(prov,c.base),stream=typeof o.onDelta==='function'&&!useProxy,maxTok=o.maxTokens||1000;
+ const url=USE_PROXY?PROXY:endpointFor(prov,c.base),stream=typeof o.onDelta==='function',maxTok=o.maxTokens||1000;
  const eff=(prov==='gemini'&&!o.noReason&&!noReasonModels[model]&&/^gemini-(2\.5|3)/i.test(model))?'low':null; /* low thinking = faster */
  let init;
- if(prov==='anthropic'){
-  const body={model,max_tokens:maxTok,system:sys,messages:msgs,stream};
-  init=useProxy?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({provider:prov,payload:body})}
-   :{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify(body)};
+ if(anth){
+  init={method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model,max_tokens:maxTok,system:sys,messages:msgs,stream})};
  }else{
   const body={model,messages:[{role:'system',content:sys},...msgs],max_tokens:maxTok,stream};if(eff)body.reasoning_effort=eff;
-  init=useProxy?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({provider:prov,payload:body})}
-   :{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+key},body:JSON.stringify(body)};
+  init={method:'POST',headers:USE_PROXY?{'content-type':'application/json'}:{'content-type':'application/json',authorization:'Bearer '+key},body:JSON.stringify(body)};
  }
  if(o.signal)init.signal=o.signal;
  let r;try{r=await fetch(url,init)}catch(e){if(e&&e.name==='AbortError')throw e;throw new Error('Could not reach '+url+'. Check your internet connection, the Base URL, or whether the page is blocked from calling this API (CORS).')}
@@ -360,10 +351,9 @@ async function callAPI(msgs,c,sys,o){
   const err=new Error(PRESETS[prov].label+' returned HTTP '+r.status+' for model “'+model+'” at '+url+': '+msg+hint);err.status=r.status;throw err}
  if(!stream){
   const j=await r.json();
-  const t=prov==='anthropic'?(j.content||[]).map(x=>x.text||'').join(''):(j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content);
-  const fr=prov==='anthropic'?(j.stop_reason==='max_tokens'?'length':'stop'):((j.choices&&j.choices[0]&&j.choices[0].finish_reason)||'');
-  if(!t)throw new Error(fr==='length'?'The model used its whole token budget before answering. Please try again.':'The API replied without any text. Try again or pick another model.');
-  if(useProxy&&typeof o.onDelta==='function')o.onDelta(t,t);return{text:t,finish:fr}
+  const t=anth?(j.content||[]).map(x=>x.text||'').join(''):(j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content);
+  const fr=anth?(j.stop_reason==='max_tokens'?'length':'stop'):((j.choices&&j.choices[0]&&j.choices[0].finish_reason)||'');
+  if(!t)throw new Error(fr==='length'?'The model used its whole token budget before answering. Please try again.':'The API replied without any text. Try again or pick another model.');return{text:t,finish:fr}
  }
  const reader=r.body.getReader(),dec=new TextDecoder();let buf='',full='',fin='';
  for(;;){
@@ -372,7 +362,7 @@ async function callAPI(msgs,c,sys,o){
    const line=buf.slice(0,i).trim();buf=buf.slice(i+1);if(!line.startsWith('data:'))continue;
    const d=line.slice(5).trim();if(!d||d==='[DONE]')continue;let j;try{j=JSON.parse(d)}catch(e){continue}
    let t='';
-   if(prov==='anthropic'){
+   if(anth){
     if(j.type==='content_block_delta'&&j.delta&&j.delta.text)t=j.delta.text;
     else if(j.type==='message_delta'&&j.delta&&j.delta.stop_reason)fin=j.delta.stop_reason==='max_tokens'?'length':'stop';
     else if(j.type==='error')throw new Error((j.error&&j.error.message)||'Stream error');
@@ -620,7 +610,6 @@ $('menu').onclick=()=>$('side').classList.toggle('open');
 
 $('short').checked=store.get('short',true);$('short').onchange=()=>store.set('short',$('short').checked);
 renderModes();renderChips();renderRems();renderLog();badge();applyView();if(window.speechSynthesis)speechSynthesis.onvoiceschanged=fillVoices;
-probeServer();
 </script>
 </body>
 </html>
