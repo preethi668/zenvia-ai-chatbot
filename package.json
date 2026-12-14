@@ -1,24 +1,9 @@
 {
   "name": "zenvia-assistant",
   "version": "1.0.0",
-  "description": "Single-file AI chatbot with voice mode, quizzes and reminders. Works with Anthropic, Google Gemini and OpenAI-compatible APIs.",
+  "private": true,
+  "description": "Zenvia chatbot with a secure server-side Google Gemini key",
   "main": "server.js",
-  "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js"
-  },
-  "engines": {
-    "node": ">=18"
-  },
-  "keywords": [
-    "chatbot",
-    "ai-assistant",
-    "voice-assistant",
-    "javascript",
-    "claude",
-    "gemini",
-    "openai"
-  ],
-  "author": "",
-  "license": "MIT"
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
 }
