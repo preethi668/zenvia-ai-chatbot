@@ -1,0 +1,9 @@
+{
+  "name": "zenvia-assistant",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zenvia chatbot with a secure server-side Google Gemini key",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
